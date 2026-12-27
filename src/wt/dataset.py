@@ -164,6 +164,7 @@ class D4RLIterableDataset(data.IterableDataset):
         goal_columns: Optional[Union[Tuple[int], List[int], np.ndarray]] = None,
         config: Optional[Dict] = None,
         augment: bool = True,
+        normalization_const: Optional[float] = None,
         **kwargs
     ):
         """Initializes the dataset.
@@ -177,9 +178,12 @@ class D4RLIterableDataset(data.IterableDataset):
                 but it is used internally as the batch size to fetch random indices.
             goal_columns: If not None, then only use these columns of the
                 observation_space for the goal conditioning.
+            normalization_const: Training return scale to reuse for validation.
         """
         super().__init__()
 
+        if len(trajectories) == 0:
+            raise ValueError("Empty trajectory split. Adjust val_frac or supply more episodes.")
         self.trajectories = trajectories
         self.lengths = np.array([len(self.trajectories[i]['observations']) for i in range(len(trajectories))])
         self.epoch_size = epoch_size
@@ -190,7 +194,9 @@ class D4RLIterableDataset(data.IterableDataset):
         self.config.update(kwargs)
         self.lengths = np.array([len(self.trajectories[i]['observations']) for i in range(len(trajectories))])
         self.rewards = np.array([sum(self.trajectories[i]['rewards']) for i in range(len(trajectories))])
-        self.normalization_const = round(self.rewards.max(), -3)
+        self.normalization_const = (
+            round(self.rewards.max(), -3) if normalization_const is None else normalization_const
+        )
         print("Normalization constant:", self.normalization_const)
 
 
@@ -520,8 +526,10 @@ class D4RLRvSRDataModule(D4RLTensorDatasetDataModule):
         )
         val_dataset = (
             D4RLIterableDataset(
-                paths[train_indices],
-                goal_columns=None, #self.goal_columns,
+                paths[val_indices],
+                goal_columns=None,
+                # Use the same return scale for training and held-out episodes.
+                normalization_const=train_dataset.normalization_const,
                 K=self.K,
                 max_ep_len=1000,
                 goal_conditioned=False,
@@ -616,7 +624,7 @@ class D4RLRvSGDataModule(AbstractDataModule):
         )
         val_dataset = (
             D4RLIterableDataset(
-                paths[train_indices],
+                paths[val_indices],
                 goal_columns=self.goal_columns,
                 K=self.K,
                 max_ep_len=1000,
